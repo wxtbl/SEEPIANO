@@ -246,6 +246,7 @@ fun HomeScreen(
             itemsIndexed(playlist, key = { _, item -> item.id }) { index, item ->
                 Card(
                     onClick = { onPlayPlaylistItem(index) },
+                    modifier = Modifier.animateItem(),
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,

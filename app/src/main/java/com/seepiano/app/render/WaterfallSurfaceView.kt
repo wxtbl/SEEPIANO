@@ -549,9 +549,11 @@ class WaterfallSurfaceView(
             val elapsed = nowSeconds - s.noteOnSecondsAt(i)
             if (elapsed < 0.0 || elapsed > duration) continue
             val p = (elapsed / duration).toFloat().coerceIn(0f, 1f)
+            val inv = 1f - p
+            val eased = 1f - inv * inv * inv
             val cx = keyLeftCache[k] + keyWidthCache[k] * 0.5f
-            val r = avgKeyW * (0.65f + p * 1.85f)
-            ripplePaint.color = withAlpha(resolveColorInt(n), ((1f - p) * 130).toInt())
+            val r = avgKeyW * (0.65f + eased * 1.9f)
+            ripplePaint.color = withAlpha(resolveColorInt(n), ((1f - eased) * 140).toInt())
             canvas.drawCircle(cx, hitY, r, ripplePaint)
         }
     }
