@@ -1,6 +1,7 @@
 package com.seepiano.app
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +19,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.seepiano.app.audio.AudioEngine
 import com.seepiano.app.audio.BuiltinSoundFont
 import com.seepiano.app.audio.PlaybackService
@@ -53,6 +57,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         enableHighRefreshRate()
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
 
         audioEngine = AudioEngine.create(48000)
         settingsRepo = SettingsRepository(File(filesDir, "settings.json"))
@@ -67,6 +72,21 @@ class MainActivity : ComponentActivity() {
             var currentPlaylistIndex by remember { mutableIntStateOf(0) }
             var presets by remember { mutableStateOf<List<PresetInfo>>(emptyList()) }
             var sf2Label by remember { mutableStateOf("内置 UprightPianoKW") }
+
+            // 进入瀑布流强制横屏 + 沉浸式导航栏；退出强制恢复竖屏
+            LaunchedEffect(currentScreen) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (currentScreen == AppScreen.PLAYER) {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.navigationBars())
+                } else {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+                enableHighRefreshRate()
+            }
 
             fun updateSettings(next: AppSettings) {
                 settings = next
@@ -133,7 +153,6 @@ class MainActivity : ComponentActivity() {
                             localFile.writeBytes(data)
                             Triple(localFile.absolutePath, name, data)
                         }
-                        // 验证 MIDI 合法性
                         val song = withContext(Dispatchers.Default) {
                             SongBuilder.build(SmfParser.parse(bytes))
                         }
@@ -355,7 +374,6 @@ class MainActivity : ComponentActivity() {
                 window.attributes = lp
             }
         } catch (_: Throwable) {
-            // 忽略不支持高刷切换的设备
         }
     }
 

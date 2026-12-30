@@ -16,14 +16,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -52,11 +54,14 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    FilledTonalIconButton(
+                        onClick = onBack,
+                        modifier = Modifier.padding(start = 8.dp),
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
-                title = { Text("设置", fontWeight = FontWeight.SemiBold) },
+                title = { Text("外观与设置", fontWeight = FontWeight.Bold) },
             )
         },
     ) { padding ->
@@ -65,106 +70,129 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Text("主题配色（Material You 种子）", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                LazyRow(
-                    modifier = Modifier.padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    itemsIndexed(kPaletteSeeds) { idx, item ->
-                        val selected = settings.seedIndex == idx
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(item.seed)
-                                    .border(
-                                        width = if (selected) 3.dp else 0.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                        shape = CircleShape,
-                                    )
-                                    .clickable { onUpdateSettings(settings.copy(seedIndex = idx)) },
-                                contentAlignment = Alignment.Center,
+                ExpressiveSettingsCard(title = "Material 3 Expressive 主题配色") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(kPaletteSeeds) { idx, item ->
+                            val selected = settings.seedIndex == idx
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                if (selected) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(item.seed)
+                                        .border(
+                                            width = if (selected) 3.dp else 0.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            shape = CircleShape,
+                                        )
+                                        .clickable { onUpdateSettings(settings.copy(seedIndex = idx)) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
+                                    }
                                 }
+                                Text(item.name, style = MaterialTheme.typography.labelSmall)
                             }
-                            Text(item.name, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("跟随系统", "浅色", "深色").forEachIndexed { idx, label ->
+                            FilterChip(
+                                selected = settings.themeModeIndex == idx,
+                                onClick = { onUpdateSettings(settings.copy(themeModeIndex = idx)) },
+                                label = { Text(label) },
+                            )
                         }
                     }
                 }
             }
 
             item {
-                Text("深浅外观", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                Row(
-                    modifier = Modifier.padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf("跟随系统", "浅色", "深色").forEachIndexed { idx, label ->
-                        FilterChip(
-                            selected = settings.themeModeIndex == idx,
-                            onClick = { onUpdateSettings(settings.copy(themeModeIndex = idx)) },
-                            label = { Text(label) },
-                        )
-                    }
+                ExpressiveSettingsCard(title = "瀑布流与指法") {
+                    Text(
+                        text = "默认下落速度：${settings.pixelsPerSecond.roundToInt()} px/s",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Slider(
+                        value = settings.pixelsPerSecond,
+                        onValueChange = { onUpdateSettings(settings.copy(pixelsPerSecond = it)) },
+                        valueRange = 80f..480f,
+                    )
+                    SettingSwitchRow(
+                        title = "默认显示虚拟左手",
+                        checked = settings.showLeftHand,
+                        onCheckedChange = { onUpdateSettings(settings.copy(showLeftHand = it)) },
+                    )
+                    SettingSwitchRow(
+                        title = "默认显示虚拟右手",
+                        checked = settings.showRightHand,
+                        onCheckedChange = { onUpdateSettings(settings.copy(showRightHand = it)) },
+                    )
+                    SettingSwitchRow(
+                        title = "琴键显示指法序号（1–5）",
+                        checked = settings.showFingering,
+                        onCheckedChange = { onUpdateSettings(settings.copy(showFingering = it)) },
+                    )
                 }
             }
 
-            item { HorizontalDivider() }
-
             item {
-                Text("瀑布流默认下落速度：${settings.pixelsPerSecond.roundToInt()} px/s")
-                Slider(
-                    value = settings.pixelsPerSecond,
-                    onValueChange = { onUpdateSettings(settings.copy(pixelsPerSecond = it)) },
-                    valueRange = 60f..400f,
-                )
+                ExpressiveSettingsCard(title = "画质与 120Hz 性能") {
+                    SettingSwitchRow(
+                        title = "圆角音符外发光特效",
+                        checked = settings.appearance.glow,
+                        onCheckedChange = {
+                            onUpdateSettings(settings.copy(appearance = settings.appearance.copy(glow = it)))
+                        },
+                    )
+                    SettingSwitchRow(
+                        title = "低帧率自动降级关闭光晕",
+                        checked = settings.appearance.autoDegrade,
+                        onCheckedChange = {
+                            onUpdateSettings(settings.copy(appearance = settings.appearance.copy(autoDegrade = it)))
+                        },
+                    )
+                }
             }
+        }
+    }
+}
 
-            item {
-                SettingSwitchRow(
-                    title = "默认显示虚拟左手",
-                    checked = settings.showLeftHand,
-                    onCheckedChange = { onUpdateSettings(settings.copy(showLeftHand = it)) },
-                )
-                SettingSwitchRow(
-                    title = "默认显示虚拟右手",
-                    checked = settings.showRightHand,
-                    onCheckedChange = { onUpdateSettings(settings.copy(showRightHand = it)) },
-                )
-                SettingSwitchRow(
-                    title = "琴键显示指法序号（1–5）",
-                    checked = settings.showFingering,
-                    onCheckedChange = { onUpdateSettings(settings.copy(showFingering = it)) },
-                )
-            }
-
-            item { HorizontalDivider() }
-
-            item {
-                SettingSwitchRow(
-                    title = "音符光晕特效",
-                    checked = settings.appearance.glow,
-                    onCheckedChange = {
-                        onUpdateSettings(settings.copy(appearance = settings.appearance.copy(glow = it)))
-                    },
-                )
-                SettingSwitchRow(
-                    title = "低帧率自动降级关闭光晕（>33ms）",
-                    checked = settings.appearance.autoDegrade,
-                    onCheckedChange = {
-                        onUpdateSettings(settings.copy(appearance = settings.appearance.copy(autoDegrade = it)))
-                    },
-                )
-            }
+@Composable
+private fun ExpressiveSettingsCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+            content()
         }
     }
 }
@@ -178,7 +206,7 @@ private fun SettingSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {

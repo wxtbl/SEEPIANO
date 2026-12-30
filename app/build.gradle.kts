@@ -13,8 +13,8 @@ android {
         applicationId = "com.seepiano.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1-native"
+        versionCode = 4
+        versionName = "0.3.0-native"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -23,14 +23,27 @@ android {
         }
     }
 
+    // 固定签名证书：确保每次 CI 构建与本地构建使用同一签名，支持直接覆盖升级安装
+    signingConfigs {
+        create("seepiano") {
+            storeFile = file("seepiano-release.jks")
+            storePassword = System.getenv("SEEPIANO_STORE_PASS") ?: "seepiano123"
+            keyAlias = System.getenv("SEEPIANO_KEY_ALIAS") ?: "seepiano"
+            keyPassword = System.getenv("SEEPIANO_KEY_PASS") ?: "seepiano123"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("seepiano")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("seepiano")
         }
     }
 
