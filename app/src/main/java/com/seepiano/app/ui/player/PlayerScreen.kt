@@ -379,7 +379,7 @@ fun PlayerScreen(
             )
 
             // MD3 Expressive 浮动调节卡片
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showControlsSheet,
                 enter = fadeIn() + slideInVertically { -it / 3 },
                 exit = fadeOut() + slideOutVertically { -it / 3 },
@@ -460,7 +460,7 @@ fun PlayerScreen(
             }
 
             // MD3 Expressive 底部悬浮胶囊编辑栏
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = editMode,
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it },
