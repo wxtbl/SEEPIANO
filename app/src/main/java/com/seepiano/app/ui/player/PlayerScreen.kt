@@ -88,6 +88,7 @@ import com.seepiano.app.data.AppSettings
 import com.seepiano.app.data.PlaylistItem
 import com.seepiano.app.render.WaterfallConfig
 import com.seepiano.app.render.WaterfallSurfaceView
+import com.seepiano.app.ui.components.PredictiveBackContainer
 import com.seepiano.app.ui.components.WavySeekBar
 import kotlin.math.roundToInt
 
@@ -137,10 +138,6 @@ fun PlayerScreen(
         isPlaying = engine.isPlaying
     }
 
-    BackHandler {
-        if (document.dirty) showUnsavedDialog = true else onBack()
-    }
-
     val playCorner by animateDpAsState(
         targetValue = if (isPlaying) 12.dp else 24.dp,
         animationSpec = spring(
@@ -168,6 +165,9 @@ fun PlayerScreen(
         engine.updateSong(song)
     }
 
+    PredictiveBackContainer(
+        onBack = { if (document.dirty) showUnsavedDialog = true else onBack() },
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -545,6 +545,7 @@ fun PlayerScreen(
                 }
             }
         }
+    }
     }
 
     if (showPlaylistDialog) {

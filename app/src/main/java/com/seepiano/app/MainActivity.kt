@@ -12,6 +12,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -293,60 +304,97 @@ class MainActivity : ComponentActivity() {
                 seedIndex = settings.seedIndex,
                 themeModeIndex = settings.themeModeIndex,
             ) {
-                when (currentScreen) {
-                    AppScreen.HOME -> HomeScreen(
-                        playlist = settings.playlist,
-                        sf2Label = sf2Label,
-                        isNativeAudio = audioEngine.isNative,
-                        onPickMidi = { midiPickerAndOpen.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
-                        onAddMidiToPlaylist = { midiPickerAddToPlaylist.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
-                        onPlayPlaylistItem = { idx -> playPlaylistItem(idx, autoPlay = true) },
-                        onRemovePlaylistItem = ::removePlaylistItem,
-                        onPickSoundFont = { sf2Picker.launch(arrayOf("application/octet-stream", "*/*")) },
-                        onOpenSettings = { currentScreen = AppScreen.SETTINGS },
-                    )
-
-                    AppScreen.PLAYER -> {
-                        val doc = currentDocument
-                        if (doc != null) {
-                            PlayerScreen(
-                                title = currentTitle,
-                                document = doc,
-                                engine = audioEngine,
-                                settings = settings,
-                                presets = presets,
-                                playlist = settings.playlist,
-                                currentPlaylistIndex = currentPlaylistIndex,
-                                onSelectPlaylistIndex = { idx -> playPlaylistItem(idx, autoPlay = true) },
-                                onAddMidiToPlaylist = { midiPickerAddToPlaylist.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
-                                onRemovePlaylistItem = ::removePlaylistItem,
-                                onUpdateSettings = ::updateSettings,
-                                onExportMidi = {
-                                    midiExporter.launch(MidiExport.suggestedExportName(currentTitle))
-                                },
-                                onSaveHandsSidecar = {
-                                    HandsSidecar.save(doc.song, File(filesDir, "hands"))
-                                },
-                                onPlaybackStateChanged = { playing ->
-                                    if (playing) PlaybackService.start(this@MainActivity)
-                                    else PlaybackService.stop(this@MainActivity)
-                                },
-                                onBack = {
-                                    audioEngine.pause()
-                                    PlaybackService.stop(this@MainActivity)
-                                    currentScreen = AppScreen.HOME
-                                },
-                            )
-                        } else {
-                            currentScreen = AppScreen.HOME
+                AnimatedContent(
+                    targetState = currentScreen,
+                    transitionSpec = {
+                        val enteringForward = targetState != AppScreen.HOME
+                        val slideOffset: (Int) -> Int = { fullWidth ->
+                            if (enteringForward) fullWidth / 6 else -fullWidth / 6
                         }
-                    }
+                        val exitOffset: (Int) -> Int = { fullWidth ->
+                            if (enteringForward) -fullWidth / 8 else fullWidth / 6
+                        }
+                        (fadeIn(tween(240)) +
+                            slideInHorizontally(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                                initialOffsetX = slideOffset,
+                            ) +
+                            scaleIn(
+                                initialScale = if (enteringForward) 0.96f else 1.03f,
+                                animationSpec = tween(260),
+                            ))
+                            .togetherWith(
+                                fadeOut(tween(180)) +
+                                    slideOutHorizontally(
+                                        animationSpec = tween(220),
+                                        targetOffsetX = exitOffset,
+                                    ) +
+                                    scaleOut(
+                                        targetScale = if (enteringForward) 0.97f else 0.94f,
+                                        animationSpec = tween(200),
+                                    )
+                            )
+                    },
+                    label = "screenTransition",
+                ) { screen ->
+                    when (screen) {
+                        AppScreen.HOME -> HomeScreen(
+                            playlist = settings.playlist,
+                            sf2Label = sf2Label,
+                            isNativeAudio = audioEngine.isNative,
+                            onPickMidi = { midiPickerAndOpen.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
+                            onAddMidiToPlaylist = { midiPickerAddToPlaylist.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
+                            onPlayPlaylistItem = { idx -> playPlaylistItem(idx, autoPlay = true) },
+                            onRemovePlaylistItem = ::removePlaylistItem,
+                            onPickSoundFont = { sf2Picker.launch(arrayOf("application/octet-stream", "*/*")) },
+                            onOpenSettings = { currentScreen = AppScreen.SETTINGS },
+                        )
 
-                    AppScreen.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        onUpdateSettings = ::updateSettings,
-                        onBack = { currentScreen = AppScreen.HOME },
-                    )
+                        AppScreen.PLAYER -> {
+                            val doc = currentDocument
+                            if (doc != null) {
+                                PlayerScreen(
+                                    title = currentTitle,
+                                    document = doc,
+                                    engine = audioEngine,
+                                    settings = settings,
+                                    presets = presets,
+                                    playlist = settings.playlist,
+                                    currentPlaylistIndex = currentPlaylistIndex,
+                                    onSelectPlaylistIndex = { idx -> playPlaylistItem(idx, autoPlay = true) },
+                                    onAddMidiToPlaylist = { midiPickerAddToPlaylist.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
+                                    onRemovePlaylistItem = ::removePlaylistItem,
+                                    onUpdateSettings = ::updateSettings,
+                                    onExportMidi = {
+                                        midiExporter.launch(MidiExport.suggestedExportName(currentTitle))
+                                    },
+                                    onSaveHandsSidecar = {
+                                        HandsSidecar.save(doc.song, File(filesDir, "hands"))
+                                    },
+                                    onPlaybackStateChanged = { playing ->
+                                        if (playing) PlaybackService.start(this@MainActivity)
+                                        else PlaybackService.stop(this@MainActivity)
+                                    },
+                                    onBack = {
+                                        audioEngine.pause()
+                                        PlaybackService.stop(this@MainActivity)
+                                        currentScreen = AppScreen.HOME
+                                    },
+                                )
+                            } else {
+                                currentScreen = AppScreen.HOME
+                            }
+                        }
+
+                        AppScreen.SETTINGS -> SettingsScreen(
+                            settings = settings,
+                            onUpdateSettings = ::updateSettings,
+                            onBack = { currentScreen = AppScreen.HOME },
+                        )
+                    }
                 }
             }
         }
