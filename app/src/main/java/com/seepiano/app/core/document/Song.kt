@@ -50,6 +50,67 @@ class Song(
     private var pedalStarts: Map<Int, IntArray>? = null
     private var pedalEnds: Map<Int, IntArray>? = null
     private var endTickCache: Double? = null
+    private var prefixMaxSoundingEnd: IntArray? = null
+    private var cachedOnSeconds: DoubleArray? = null
+    private var cachedOffSeconds: DoubleArray? = null
+
+    private fun ensureRenderCache() {
+        if (prefixMaxSoundingEnd != null && cachedOnSeconds != null && cachedOffSeconds != null) return
+        val n = notes.size
+        val pref = IntArray(n)
+        val onSec = DoubleArray(n)
+        val offSec = DoubleArray(n)
+        var maxEnd = 0
+        for (i in 0 until n) {
+            val note = notes[i]
+            val end = soundingEndTick(note)
+            if (end > maxEnd) maxEnd = end
+            pref[i] = maxEnd
+            onSec[i] = tempoMap.tickToSeconds(note.tickOn)
+            offSec[i] = tempoMap.tickToSeconds(note.tickOff)
+        }
+        prefixMaxSoundingEnd = pref
+        cachedOnSeconds = onSec
+        cachedOffSeconds = offSec
+    }
+
+    fun noteOnSecondsAt(index: Int): Double {
+        ensureRenderCache()
+        return cachedOnSeconds!![index]
+    }
+
+    fun noteOffSecondsAt(index: Int): Double {
+        ensureRenderCache()
+        return cachedOffSeconds!![index]
+    }
+
+    /**
+     * 二分查找第一个 prefixMaxSoundingEnd[i] > minTick 的索引（O(log N)），避免每帧从 0 扫描整首曲子。
+     */
+    fun firstIndexEndingAfter(minTick: Int): Int {
+        ensureRenderCache()
+        val pref = prefixMaxSoundingEnd!!
+        var lo = 0
+        var hi = pref.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (pref[mid] <= minTick) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    /**
+     * 二分查找第一个 tickOn > maxTick 的索引（O(log N)）。
+     */
+    fun firstIndexStartingAfter(maxTick: Int): Int {
+        var lo = 0
+        var hi = notes.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (notes[mid].tickOn <= maxTick) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
 
     private fun buildPedalSegments() {
         val starts = mutableMapOf<Int, MutableList<Int>>()
@@ -114,6 +175,9 @@ class Song(
 
     fun invalidateTimingCache() {
         endTickCache = null
+        prefixMaxSoundingEnd = null
+        cachedOnSeconds = null
+        cachedOffSeconds = null
     }
 
     val durationSeconds: Double

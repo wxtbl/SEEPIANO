@@ -2,6 +2,7 @@ package com.seepiano.app
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -12,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,6 +31,7 @@ import com.seepiano.app.core.hand.HandsSidecar
 import com.seepiano.app.core.midi.MidiExport
 import com.seepiano.app.core.midi.SmfParser
 import com.seepiano.app.data.AppSettings
+import com.seepiano.app.data.PlaylistItem
 import com.seepiano.app.data.SettingsRepository
 import com.seepiano.app.ui.home.HomeScreen
 import com.seepiano.app.ui.player.PlayerScreen
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        enableHighRefreshRate()
 
         audioEngine = AudioEngine.create(48000)
         settingsRepo = SettingsRepository(File(filesDir, "settings.json"))
@@ -60,6 +64,7 @@ class MainActivity : ComponentActivity() {
             var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
             var currentDocument by remember { mutableStateOf<SongDocument?>(null) }
             var currentTitle by remember { mutableStateOf("演示曲") }
+            var currentPlaylistIndex by remember { mutableIntStateOf(0) }
             var presets by remember { mutableStateOf<List<PresetInfo>>(emptyList()) }
             var sf2Label by remember { mutableStateOf("内置 UprightPianoKW") }
 
@@ -68,7 +73,7 @@ class MainActivity : ComponentActivity() {
                 settingsRepo.save(next)
             }
 
-            fun openSong(song: Song, title: String) {
+            fun openSong(song: Song, title: String, autoPlay: Boolean = false) {
                 val sidecarDir = File(filesDir, "hands")
                 val cached = HandsSidecar.load(song, sidecarDir)
                 if (cached != null) {
@@ -82,39 +87,99 @@ class MainActivity : ComponentActivity() {
                 } else {
                     HandAssigner.assign(song)
                 }
+                audioEngine.pause()
                 audioEngine.setRate(settings.speedPercent / 100.0)
                 audioEngine.setSong(song)
+                if (autoPlay) {
+                    audioEngine.play()
+                    PlaybackService.start(this@MainActivity)
+                }
                 currentDocument = SongDocument(song)
                 currentTitle = title
                 currentScreen = AppScreen.PLAYER
             }
 
-            fun loadMidiFromUri(uri: Uri) {
+            fun playPlaylistItem(index: Int, autoPlay: Boolean = true) {
+                val list = settings.playlist
+                if (index !in list.indices) return
+                val item = list[index]
+                currentPlaylistIndex = index
+                if (item.isDemo) {
+                    openSong(DemoSong.build(), item.title, autoPlay = autoPlay)
+                    return
+                }
                 scope.launch {
                     try {
-                        val (name, bytes) = withContext(Dispatchers.IO) {
-                            val displayName = queryDisplayName(uri) ?: "imported.mid"
+                        val f = File(item.path)
+                        val song = withContext(Dispatchers.Default) {
+                            SongBuilder.build(SmfParser.parse(f.readBytes()))
+                        }
+                        openSong(song, item.title, autoPlay = autoPlay)
+                    } catch (e: Throwable) {
+                        Toast.makeText(this@MainActivity, "打开失败：${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+
+            fun importMidiFromUri(uri: Uri, openImmediately: Boolean) {
+                scope.launch {
+                    try {
+                        val (localPath, displayName, bytes) = withContext(Dispatchers.IO) {
+                            val name = queryDisplayName(uri) ?: "imported_${System.currentTimeMillis()}.mid"
                             val data = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                                 ?: error("无法读取所选 MIDI 文件")
-                            // 缓存到本地以便最近打开列表复用
                             val cacheDir = File(filesDir, "midis").apply { mkdirs() }
-                            val localFile = File(cacheDir, displayName)
+                            val localFile = File(cacheDir, name)
                             localFile.writeBytes(data)
-                            localFile.absolutePath to data
+                            Triple(localFile.absolutePath, name, data)
                         }
+                        // 验证 MIDI 合法性
                         val song = withContext(Dispatchers.Default) {
                             SongBuilder.build(SmfParser.parse(bytes))
                         }
-                        val updatedRecents = (listOf(name) + settings.recentMidis.filterNot { it == name }).take(15)
-                        updateSettings(settings.copy(recentMidis = updatedRecents))
-                        openSong(song, File(name).name)
+
+                        val existingIdx = settings.playlist.indexOfFirst { !it.isDemo && it.path == localPath }
+                        val updatedPlaylist: List<PlaylistItem>
+                        val targetIdx: Int
+                        if (existingIdx >= 0) {
+                            updatedPlaylist = settings.playlist
+                            targetIdx = existingIdx
+                        } else {
+                            val newItem = PlaylistItem(
+                                id = "midi_${System.currentTimeMillis()}_${displayName.hashCode()}",
+                                title = displayName,
+                                path = localPath,
+                                isDemo = false,
+                            )
+                            updatedPlaylist = settings.playlist + newItem
+                            targetIdx = updatedPlaylist.lastIndex
+                        }
+
+                        val updatedRecents = (listOf(localPath) + settings.recentMidis.filterNot { it == localPath }).take(15)
+                        updateSettings(settings.copy(recentMidis = updatedRecents, playlist = updatedPlaylist))
+
+                        if (openImmediately) {
+                            currentPlaylistIndex = targetIdx
+                            openSong(song, displayName, autoPlay = true)
+                        } else {
+                            Toast.makeText(this@MainActivity, "已添加到播放列表：$displayName", Toast.LENGTH_SHORT).show()
+                        }
                     } catch (e: Throwable) {
                         Toast.makeText(this@MainActivity, "MIDI 解析失败：${e.message}", Toast.LENGTH_LONG).show()
                     }
                 }
             }
 
-            // 启动时加载用户自定义 SF2 或内置 UprightPianoKW SF2
+            fun removePlaylistItem(index: Int) {
+                val list = settings.playlist
+                if (index !in list.indices || list[index].isDemo) return
+                val nextList = list.toMutableList().apply { removeAt(index) }
+                if (currentPlaylistIndex >= nextList.size) {
+                    currentPlaylistIndex = (nextList.size - 1).coerceAtLeast(0)
+                }
+                updateSettings(settings.copy(playlist = nextList))
+            }
+
             LaunchedEffect(Unit) {
                 val customPath = settings.sf2Path
                 val sf2ToLoad = if (customPath.isNotEmpty() && File(customPath).exists()) {
@@ -125,8 +190,7 @@ class MainActivity : ComponentActivity() {
                 if (sf2ToLoad != null && audioEngine.isNative) {
                     val count = audioEngine.loadSf2(sf2ToLoad)
                     if (count > 0) {
-                        val pList = audioEngine.presets()
-                        presets = pList
+                        presets = audioEngine.presets()
                         val idx = settings.sf2Preset.coerceIn(0, (count - 1).coerceAtLeast(0))
                         audioEngine.selectPreset(idx)
                         sf2Label = File(sf2ToLoad).name
@@ -134,17 +198,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 响应外部应用分享/打开 MIDI
             LaunchedEffect(incomingMidiUri) {
                 val uri = incomingMidiUri ?: return@LaunchedEffect
                 incomingMidiUri = null
-                loadMidiFromUri(uri)
+                importMidiFromUri(uri, openImmediately = true)
             }
 
-            val midiPicker = rememberLauncherForActivityResult(
+            val midiPickerAndOpen = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri ->
-                if (uri != null) loadMidiFromUri(uri)
+                if (uri != null) importMidiFromUri(uri, openImmediately = true)
+            }
+
+            val midiPickerAddToPlaylist = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) importMidiFromUri(uri, openImmediately = false)
             }
 
             val sf2Picker = rememberLauncherForActivityResult(
@@ -207,24 +276,13 @@ class MainActivity : ComponentActivity() {
             ) {
                 when (currentScreen) {
                     AppScreen.HOME -> HomeScreen(
-                        recentMidis = settings.recentMidis,
+                        playlist = settings.playlist,
                         sf2Label = sf2Label,
                         isNativeAudio = audioEngine.isNative,
-                        onPickMidi = { midiPicker.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
-                        onOpenDemo = { openSong(DemoSong.build(), "欢乐颂（内置演示曲）") },
-                        onOpenRecent = { path ->
-                            scope.launch {
-                                try {
-                                    val f = File(path)
-                                    val song = withContext(Dispatchers.Default) {
-                                        SongBuilder.build(SmfParser.parse(f.readBytes()))
-                                    }
-                                    openSong(song, f.name)
-                                } catch (e: Throwable) {
-                                    Toast.makeText(this@MainActivity, "打开失败：${e.message}", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        },
+                        onPickMidi = { midiPickerAndOpen.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
+                        onAddMidiToPlaylist = { midiPickerAddToPlaylist.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
+                        onPlayPlaylistItem = { idx -> playPlaylistItem(idx, autoPlay = true) },
+                        onRemovePlaylistItem = ::removePlaylistItem,
                         onPickSoundFont = { sf2Picker.launch(arrayOf("application/octet-stream", "*/*")) },
                         onOpenSettings = { currentScreen = AppScreen.SETTINGS },
                     )
@@ -238,6 +296,11 @@ class MainActivity : ComponentActivity() {
                                 engine = audioEngine,
                                 settings = settings,
                                 presets = presets,
+                                playlist = settings.playlist,
+                                currentPlaylistIndex = currentPlaylistIndex,
+                                onSelectPlaylistIndex = { idx -> playPlaylistItem(idx, autoPlay = true) },
+                                onAddMidiToPlaylist = { midiPickerAddToPlaylist.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*")) },
+                                onRemovePlaylistItem = ::removePlaylistItem,
                                 onUpdateSettings = ::updateSettings,
                                 onExportMidi = {
                                     midiExporter.launch(MidiExport.suggestedExportName(currentTitle))
@@ -267,6 +330,32 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * 主动向系统请求最高屏幕刷新率（支持 90Hz / 120Hz / 144Hz 机型）。
+     */
+    private fun enableHighRefreshRate() {
+        try {
+            val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+            val currentMode = currentDisplay.mode
+            val bestMode = currentDisplay.supportedModes
+                .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+                ?: return
+            if (bestMode.refreshRate > currentMode.refreshRate) {
+                val lp = window.attributes
+                lp.preferredDisplayModeId = bestMode.modeId
+                window.attributes = lp
+            }
+        } catch (_: Throwable) {
+            // 忽略不支持高刷切换的设备
         }
     }
 
