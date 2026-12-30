@@ -1,19 +1,32 @@
 package com.seepiano.app.ui.player
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,19 +47,18 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -54,14 +66,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.seepiano.app.audio.AudioEngine
 import com.seepiano.app.audio.PresetInfo
+import com.seepiano.app.audio.SmoothAudioClock
 import com.seepiano.app.core.document.AddNoteCommand
 import com.seepiano.app.core.document.AssignHandFingerCommand
 import com.seepiano.app.core.document.AssignTrackCommand
@@ -72,12 +86,11 @@ import com.seepiano.app.core.document.Note
 import com.seepiano.app.core.document.SongDocument
 import com.seepiano.app.data.AppSettings
 import com.seepiano.app.data.PlaylistItem
-import com.seepiano.app.render.WaterfallCanvas
 import com.seepiano.app.render.WaterfallConfig
-import kotlin.math.abs
+import com.seepiano.app.render.WaterfallSurfaceView
+import com.seepiano.app.ui.components.WavySeekBar
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     title: String,
@@ -97,349 +110,303 @@ fun PlayerScreen(
     onBack: () -> Unit,
 ) {
     val song = document.song
-    // 仅供 Canvas DrawScope 读取（零 Composable 重组，跑满 120 FPS）
-    val nowSecondsState = remember(song) { mutableDoubleStateOf(engine.positionSeconds) }
-    // 仅低频（~10Hz）更新顶部进度条与时间文字
+    val clock = remember(engine) { SmoothAudioClock(engine) }
+
     var uiSeconds by remember(song) { mutableDoubleStateOf(engine.positionSeconds) }
-    var fpsDisplay by remember { mutableIntStateOf(60) }
+    var fpsDisplay by remember { mutableIntStateOf(120) }
     var isPlaying by remember(song) { mutableStateOf(engine.isPlaying) }
     var editMode by remember { mutableStateOf(false) }
     var selectedNote by remember { mutableStateOf<Note?>(null) }
-    var docVersion by remember { mutableIntStateOf(0) }
     var showControlsSheet by remember { mutableStateOf(false) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
     var showPresetDialog by remember { mutableStateOf(false) }
     var showFingerDialog by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
-    var degraded by remember { mutableStateOf(false) }
 
     var waterfallConfig by remember(settings.pixelsPerSecond) {
         mutableStateOf(WaterfallConfig(pixelsPerSecond = settings.pixelsPerSecond))
     }
 
-    // 120Hz VSync 驱动音频时钟：不触发 PlayerScreen 重组，仅更新 nowSecondsState 驱动 GPU 重绘
-    LaunchedEffect(song, engine, settings.appearance.autoDegrade, currentPlaylistIndex, playlist.size) {
-        var lastNanos = 0L
-        var emaMs = 8.3
-        var lastUiUpdateSec = -1.0
-        var lastFpsReportNanos = 0L
-        var frameCount = 0
-        var wasPlaying = engine.isPlaying
-
-        while (true) {
-            withFrameNanos { frameNanos ->
-                frameCount++
-                if (lastNanos != 0L) {
-                    val dtMs = (frameNanos - lastNanos) / 1_000_000.0
-                    emaMs = emaMs * 0.92 + dtMs * 0.08
-                    if (settings.appearance.autoDegrade) {
-                        if (!degraded && emaMs > 33.0) degraded = true
-                        else if (degraded && emaMs < 22.0) degraded = false
-                    } else if (degraded) {
-                        degraded = false
-                    }
-                }
-                if (lastFpsReportNanos == 0L) {
-                    lastFpsReportNanos = frameNanos
-                } else if (frameNanos - lastFpsReportNanos >= 500_000_000L) {
-                    val sec = (frameNanos - lastFpsReportNanos) / 1_000_000_000.0
-                    fpsDisplay = (frameCount / sec).roundToInt().coerceIn(1, 240)
-                    frameCount = 0
-                    lastFpsReportNanos = frameNanos
-                }
-                lastNanos = frameNanos
-
-                val pos = engine.positionSeconds
-                nowSecondsState.doubleValue = pos
-
-                if (abs(pos - lastUiUpdateSec) >= 0.1) {
-                    uiSeconds = pos
-                    lastUiUpdateSec = pos
-                }
-
-                val p = engine.isPlaying
-                if (p != isPlaying) {
-                    isPlaying = p
-                    uiSeconds = pos
-                    onPlaybackStateChanged(p)
-                }
-
-                // 自然播完时自动切到播放列表下一首
-                val dur = song.durationSeconds
-                if (wasPlaying && !p && dur > 0.1 && pos >= dur - 0.05) {
-                    if (playlist.size > 1 && currentPlaylistIndex in 0 until playlist.lastIndex) {
-                        onSelectPlaylistIndex(currentPlaylistIndex + 1)
-                    }
-                }
-                wasPlaying = p
-            }
-        }
+    LaunchedEffect(song) {
+        clock.reset(
+            seconds = engine.positionSeconds,
+            playing = engine.isPlaying,
+            rate = settings.speedPercent / 100.0,
+        )
+        uiSeconds = engine.positionSeconds
+        isPlaying = engine.isPlaying
     }
 
-    fun syncSongEdits() {
-        docVersion++
-        engine.updateSong(song)
+    BackHandler {
+        if (document.dirty) showUnsavedDialog = true else onBack()
     }
+
+    val playCorner by animateDpAsState(
+        targetValue = if (isPlaying) 12.dp else 24.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "playMorph",
+    )
+
+    val leftHandArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val rightHandArgb = MaterialTheme.colorScheme.tertiary.toArgb()
 
     val duration = song.durationSeconds.coerceAtLeast(0.001)
     val uiTick = song.tempoMap.secondsToTick(uiSeconds)
     val liveBpm = (song.tempoMap.bpmAtTick(uiTick) * (settings.speedPercent / 100.0)).roundToInt()
 
-    Scaffold(
-        topBar = {
-            // TopAppBar 在最上方自动处理 statusBarsPadding()，进度条在其下方，彻底避免与状态栏重合
-            Surface(tonalElevation = 2.dp) {
-                Column {
-                    TopAppBar(
-                        navigationIcon = {
-                            IconButton(onClick = {
-                                if (document.dirty) showUnsavedDialog = true else onBack()
-                            }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                            }
-                        },
-                        title = {
-                            Column {
-                                Text(
-                                    text = title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "${formatTime(uiSeconds)} / ${formatTime(duration)} · ${liveBpm} BPM · ${fpsDisplay} FPS",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        actions = {
-                            if (playlist.size > 1) {
-                                IconButton(
-                                    onClick = {
-                                        val prev = if (currentPlaylistIndex > 0) currentPlaylistIndex - 1 else playlist.lastIndex
-                                        onSelectPlaylistIndex(prev)
-                                    },
-                                ) {
-                                    Icon(Icons.Default.SkipPrevious, contentDescription = "上一首")
-                                }
-                            }
-                            FilledIconButton(
-                                onClick = {
-                                    if (isPlaying) {
-                                        engine.pause()
-                                        isPlaying = false
-                                        onPlaybackStateChanged(false)
-                                    } else {
-                                        engine.play()
-                                        isPlaying = true
-                                        onPlaybackStateChanged(true)
-                                    }
-                                },
-                                shape = RoundedCornerShape(if (isPlaying) 12.dp else 24.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (isPlaying) "暂停" else "播放",
-                                )
-                            }
-                            if (playlist.size > 1) {
-                                IconButton(
-                                    onClick = {
-                                        val next = (currentPlaylistIndex + 1) % playlist.size
-                                        onSelectPlaylistIndex(next)
-                                    },
-                                ) {
-                                    Icon(Icons.Default.SkipNext, contentDescription = "下一首")
-                                }
-                            }
-                            IconButton(onClick = { showPlaylistDialog = true }) {
-                                Icon(Icons.Default.QueueMusic, contentDescription = "播放列表")
-                            }
-                            IconButton(onClick = { editMode = !editMode }) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "编辑模式",
-                                    tint = if (editMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            IconButton(onClick = { showControlsSheet = !showControlsSheet }) {
-                                Icon(Icons.Default.Tune, contentDescription = "播放与显示调节")
-                            }
-                        },
+    var surfaceViewRef by remember { mutableStateOf<WaterfallSurfaceView?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            surfaceViewRef?.stopLoop()
+        }
+    }
+
+    fun syncSongEdits() {
+        engine.updateSong(song)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .displayCutoutPadding(),
+    ) {
+        // MD3 Expressive 横屏紧凑控制顶栏（彻底与状态栏、挖孔屏安全隔离）
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 2.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalIconButton(
+                    onClick = { if (document.dirty) showUnsavedDialog = true else onBack() },
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", modifier = Modifier.size(20.dp))
+                }
+
+                Column(modifier = Modifier.width(156.dp)) {
+                    Text(
+                        text = title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                    // 进度条放在 TopAppBar 正下方，与状态栏完全分离
-                    Slider(
-                        value = (uiSeconds / duration).toFloat().coerceIn(0f, 1f),
-                        onValueChange = { frac ->
-                            val target = frac * duration
-                            engine.seek(target)
-                            nowSecondsState.doubleValue = target
-                            uiSeconds = target
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                            .padding(horizontal = 12.dp),
+                    Text(
+                        text = "${formatTime(uiSeconds)}/${formatTime(duration)} · ${liveBpm}BPM · ${fpsDisplay}FPS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
                     )
                 }
-            }
-        },
-        bottomBar = {
-            if (editMode) {
-                Surface(tonalElevation = 4.dp) {
+
+                // MD3 Expressive 波浪进度条
+                WavySeekBar(
+                    progress = (uiSeconds / duration).toFloat().coerceIn(0f, 1f),
+                    isPlaying = isPlaying,
+                    onSeek = { frac ->
+                        val target = frac * duration
+                        engine.seek(target)
+                        clock.onSeek(target)
+                        uiSeconds = target
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+
+                // MD3 Expressive 胶囊播放控制组
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(
-                            onClick = { if (document.undo()) syncSongEdits() },
-                            enabled = document.history.canUndo,
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销")
+                        if (playlist.size > 1) {
+                            IconButton(
+                                onClick = {
+                                    val prev = if (currentPlaylistIndex > 0) currentPlaylistIndex - 1 else playlist.lastIndex
+                                    onSelectPlaylistIndex(prev)
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Default.SkipPrevious, contentDescription = "上一首", modifier = Modifier.size(20.dp))
+                            }
                         }
-                        IconButton(
-                            onClick = { if (document.redo()) syncSongEdits() },
-                            enabled = document.history.canRedo,
+
+                        FilledIconButton(
+                            onClick = {
+                                if (isPlaying) {
+                                    engine.pause()
+                                    clock.onPause()
+                                    isPlaying = false
+                                    onPlaybackStateChanged(false)
+                                } else {
+                                    engine.play()
+                                    clock.onPlay()
+                                    isPlaying = true
+                                    onPlaybackStateChanged(true)
+                                }
+                            },
+                            shape = RoundedCornerShape(playCorner),
+                            modifier = Modifier.size(40.dp),
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "重做")
-                        }
-                        IconButton(onClick = {
-                            val nowTick = song.tempoMap.secondsToTick(nowSecondsState.doubleValue)
-                            val newNote = Note(
-                                id = song.nextNoteId(),
-                                track = 0,
-                                channel = 0,
-                                key = 60,
-                                tickOn = nowTick,
-                                tickOff = nowTick + (song.ppq / 2).coerceAtLeast(120),
-                                velocity = 96,
-                                hand = Hand.RIGHT,
-                                finger = 1,
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "暂停" else "播放",
                             )
-                            document.apply(AddNoteCommand(song, newNote))
-                            selectedNote = newNote
-                            engine.previewNote(newNote.key, newNote.velocity)
-                            syncSongEdits()
-                        }) {
-                            Icon(Icons.Default.Add, contentDescription = "添加音符")
                         }
+
+                        if (playlist.size > 1) {
+                            IconButton(
+                                onClick = {
+                                    val next = (currentPlaylistIndex + 1) % playlist.size
+                                    onSelectPlaylistIndex(next)
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Default.SkipNext, contentDescription = "下一首", modifier = Modifier.size(20.dp))
+                            }
+                        }
+
                         IconButton(
-                            onClick = {
-                                val n = selectedNote ?: return@IconButton
-                                document.apply(AssignTrackCommand(n, if (n.track == 0) 1 else 0))
-                                syncSongEdits()
-                            },
-                            enabled = selectedNote != null,
+                            onClick = { showPlaylistDialog = true },
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            Icon(Icons.Default.SwapHoriz, contentDescription = "切换轨道颜色")
+                            Icon(Icons.Default.QueueMusic, contentDescription = "播放列表", modifier = Modifier.size(20.dp))
                         }
+
                         IconButton(
-                            onClick = { if (selectedNote != null) showFingerDialog = true },
-                            enabled = selectedNote != null,
+                            onClick = { editMode = !editMode },
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            Icon(Icons.Default.PanTool, contentDescription = "调整手/指")
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "编辑模式",
+                                tint = if (editMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
+
                         IconButton(
-                            onClick = {
-                                val n = selectedNote ?: return@IconButton
-                                document.apply(DeleteNoteCommand(song, n))
-                                selectedNote = null
-                                syncSongEdits()
-                            },
-                            enabled = selectedNote != null,
+                            onClick = { showControlsSheet = !showControlsSheet },
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = "删除音符")
-                        }
-                        IconButton(onClick = onExportMidi) {
-                            Icon(Icons.Default.Save, contentDescription = "导出 MIDI")
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "调节",
+                                tint = if (showControlsSheet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
             }
-        },
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            @Suppress("UNUSED_VARIABLE")
-            val v = docVersion
+        }
 
-            WaterfallCanvas(
-                song = song,
-                config = waterfallConfig,
-                nowSecondsProvider = { nowSecondsState.doubleValue },
-                appearance = settings.appearance,
-                showLeftHand = settings.showLeftHand,
-                showRightHand = settings.showRightHand,
-                showFingering = settings.showFingering,
-                editMode = editMode,
-                selectedNoteId = selectedNote?.id,
-                degraded = degraded,
-                leftHandColor = MaterialTheme.colorScheme.primary,
-                rightHandColor = MaterialTheme.colorScheme.secondary,
-                onTapNote = { hit ->
-                    selectedNote = hit
-                    if (hit != null) {
-                        engine.previewNote(hit.key, hit.velocity)
+        // 120 FPS 原生硬件加速 SurfaceView 瀑布流主体
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WaterfallSurfaceView(ctx).also { view ->
+                        surfaceViewRef = view
                     }
                 },
-                onDragNote = { note, dx, dy, width, _ ->
-                    val snapTicks = (song.ppq / 4).coerceAtLeast(1)
-                    val deltaSec = -dy / waterfallConfig.pixelsPerSecond
-                    val rawTick = song.tempoMap.secondsToTick(
-                        (song.tempoMap.tickToSeconds(note.tickOn) + deltaSec).coerceAtLeast(0.0)
-                    )
-                    val snappedTick = ((rawTick + snapTicks / 2) / snapTicks) * snapTicks
-                    val deltaTick = snappedTick - note.tickOn
+                update = { view ->
+                    view.song = song
+                    view.clock = clock
+                    view.config = waterfallConfig
+                    view.appearance = settings.appearance
+                    view.showLeftHand = settings.showLeftHand
+                    view.showRightHand = settings.showRightHand
+                    view.showFingering = settings.showFingering
+                    view.editMode = editMode
+                    view.selectedNoteId = selectedNote?.id
+                    view.leftHandColorInt = leftHandArgb
+                    view.rightHandColorInt = rightHandArgb
 
-                    val currentX = waterfallConfig.keyCenterX(note.key, width) + dx
-                    val targetKey = waterfallConfig.xToKey(currentX, width).coerceIn(21, 108)
-                    val deltaKey = targetKey - note.key
-
-                    if (deltaTick != 0 || deltaKey != 0) {
-                        document.apply(MoveNoteCommand(note, deltaTick, deltaKey))
-                        if (deltaKey != 0) engine.previewNote(note.key, note.velocity)
-                        syncSongEdits()
+                    view.onStatusUpdate = { sec, fps, playingNow, finishedNaturally ->
+                        uiSeconds = sec
+                        fpsDisplay = fps
+                        if (playingNow != isPlaying) {
+                            isPlaying = playingNow
+                            onPlaybackStateChanged(playingNow)
+                        }
+                        if (finishedNaturally && playlist.size > 1 && currentPlaylistIndex in 0 until playlist.lastIndex) {
+                            onSelectPlaylistIndex(currentPlaylistIndex + 1)
+                        }
                     }
-                },
-                onZoomPan = { zoomFactor, panX, width ->
-                    val newZoom = (waterfallConfig.zoom * zoomFactor).coerceIn(1f, 8f)
-                    val whiteW = waterfallConfig.copy(zoom = newZoom).whiteKeyWidth(width).coerceAtLeast(1f)
-                    val maxScroll = waterfallConfig.copy(zoom = newZoom).maxScrollKeys.coerceAtLeast(0f)
-                    val newScroll = (waterfallConfig.scrollKeys - panX / whiteW).coerceIn(0f, maxScroll)
-                    waterfallConfig = waterfallConfig.copy(zoom = newZoom, scrollKeys = newScroll)
+
+                    view.onTapNote = { hit ->
+                        selectedNote = hit
+                        if (hit != null) engine.previewNote(hit.key, hit.velocity)
+                    }
+
+                    view.onConfigChanged = { updated ->
+                        waterfallConfig = updated
+                    }
+
+                    view.onDragNote = { note, dx, dy, width, _ ->
+                        val snapTicks = (song.ppq / 4).coerceAtLeast(1)
+                        val deltaSec = -dy / waterfallConfig.pixelsPerSecond
+                        val rawTick = song.tempoMap.secondsToTick(
+                            (song.tempoMap.tickToSeconds(note.tickOn) + deltaSec).coerceAtLeast(0.0)
+                        )
+                        val snappedTick = ((rawTick + snapTicks / 2) / snapTicks) * snapTicks
+                        val deltaTick = snappedTick - note.tickOn
+
+                        val currentX = waterfallConfig.keyCenterX(note.key, width) + dx
+                        val targetKey = waterfallConfig.xToKey(currentX, width).coerceIn(21, 108)
+                        val deltaKey = targetKey - note.key
+
+                        if (deltaTick != 0 || deltaKey != 0) {
+                            document.apply(MoveNoteCommand(note, deltaTick, deltaKey))
+                            if (deltaKey != 0) engine.previewNote(note.key, note.velocity)
+                            syncSongEdits()
+                        }
+                    }
                 },
             )
 
-            // 浮动快捷调节面板
-            if (showControlsSheet) {
+            // MD3 Expressive 浮动调节卡片
+            AnimatedVisibility(
+                visible = showControlsSheet,
+                enter = fadeIn() + slideInVertically { -it / 3 },
+                exit = fadeOut() + slideOutVertically { -it / 3 },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp),
+            ) {
                 Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .width(290.dp),
-                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.width(300.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     tonalElevation = 8.dp,
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("播放与显示", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("播放与显示", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
                         Text("播放速度：${settings.speedPercent.roundToInt()}%", style = MaterialTheme.typography.bodySmall)
                         Slider(
                             value = settings.speedPercent,
                             onValueChange = { pct ->
                                 val rounded = (pct / 5f).roundToInt() * 5f
-                                engine.setRate(rounded / 100.0)
+                                val rate = rounded / 100.0
+                                engine.setRate(rate)
+                                clock.onRateChanged(rate)
                                 onUpdateSettings(settings.copy(speedPercent = rounded))
                             },
                             valueRange = 25f..200f,
@@ -452,7 +419,7 @@ fun PlayerScreen(
                                 waterfallConfig = waterfallConfig.copy(pixelsPerSecond = pps)
                                 onUpdateSettings(settings.copy(pixelsPerSecond = pps))
                             },
-                            valueRange = 60f..400f,
+                            valueRange = 80f..480f,
                         )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -491,12 +458,99 @@ fun PlayerScreen(
                     }
                 }
             }
+
+            // MD3 Expressive 底部悬浮胶囊编辑栏
+            AnimatedVisibility(
+                visible = editMode,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    tonalElevation = 8.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { if (document.undo()) syncSongEdits() },
+                            enabled = document.history.canUndo,
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销")
+                        }
+                        IconButton(
+                            onClick = { if (document.redo()) syncSongEdits() },
+                            enabled = document.history.canRedo,
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "重做")
+                        }
+                        IconButton(onClick = {
+                            val nowTick = song.tempoMap.secondsToTick(clock.displaySeconds)
+                            val newNote = Note(
+                                id = song.nextNoteId(),
+                                track = 0,
+                                channel = 0,
+                                key = 60,
+                                tickOn = nowTick,
+                                tickOff = nowTick + (song.ppq / 2).coerceAtLeast(120),
+                                velocity = 96,
+                                hand = Hand.RIGHT,
+                                finger = 1,
+                            )
+                            document.apply(AddNoteCommand(song, newNote))
+                            selectedNote = newNote
+                            engine.previewNote(newNote.key, newNote.velocity)
+                            syncSongEdits()
+                        }) {
+                            Icon(Icons.Default.Add, contentDescription = "添加音符")
+                        }
+                        IconButton(
+                            onClick = {
+                                val n = selectedNote ?: return@IconButton
+                                document.apply(AssignTrackCommand(n, if (n.track == 0) 1 else 0))
+                                syncSongEdits()
+                            },
+                            enabled = selectedNote != null,
+                        ) {
+                            Icon(Icons.Default.SwapHoriz, contentDescription = "切换轨道")
+                        }
+                        IconButton(
+                            onClick = { if (selectedNote != null) showFingerDialog = true },
+                            enabled = selectedNote != null,
+                        ) {
+                            Icon(Icons.Default.PanTool, contentDescription = "指法")
+                        }
+                        IconButton(
+                            onClick = {
+                                val n = selectedNote ?: return@IconButton
+                                document.apply(DeleteNoteCommand(song, n))
+                                selectedNote = null
+                                syncSongEdits()
+                            },
+                            enabled = selectedNote != null,
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "删除")
+                        }
+                        IconButton(onClick = onExportMidi) {
+                            Icon(Icons.Default.Save, contentDescription = "导出 MIDI")
+                        }
+                    }
+                }
+            }
         }
     }
 
     if (showPlaylistDialog) {
         AlertDialog(
             onDismissRequest = { showPlaylistDialog = false },
+            shape = RoundedCornerShape(28.dp),
             title = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -516,8 +570,8 @@ fun PlayerScreen(
             },
             text = {
                 LazyColumn(
-                    modifier = Modifier.height(300.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.height(220.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     itemsIndexed(playlist, key = { _, item -> item.id }) { idx, item ->
                         val isCurrent = idx == currentPlaylistIndex
@@ -526,11 +580,11 @@ fun PlayerScreen(
                                 showPlaylistDialog = false
                                 onSelectPlaylistIndex(idx)
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (isCurrent) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
-                                MaterialTheme.colorScheme.surface
+                                MaterialTheme.colorScheme.surfaceContainerLow
                             },
                         ) {
                             Row(
@@ -579,12 +633,13 @@ fun PlayerScreen(
     if (showPresetDialog) {
         AlertDialog(
             onDismissRequest = { showPresetDialog = false },
+            shape = RoundedCornerShape(28.dp),
             title = { Text("选择 SF2 音色 Preset") },
             text = {
                 if (presets.isEmpty()) {
                     Text("当前未加载 SF2（使用内置占位正弦合成音色）。可在首页导入 .sf2 音色库。")
                 } else {
-                    LazyColumn(modifier = Modifier.height(260.dp)) {
+                    LazyColumn(modifier = Modifier.height(220.dp)) {
                         items(presets) { p ->
                             TextButton(
                                 onClick = {
@@ -612,6 +667,7 @@ fun PlayerScreen(
         var chosenFinger by remember(target) { mutableIntStateOf(target.finger ?: 1) }
         AlertDialog(
             onDismissRequest = { showFingerDialog = false },
+            shape = RoundedCornerShape(28.dp),
             title = { Text("音符指法设置（MIDI ${target.key}）") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -642,7 +698,6 @@ fun PlayerScreen(
                 TextButton(onClick = {
                     document.apply(AssignHandFingerCommand(target, chosenHand, chosenFinger))
                     onSaveHandsSidecar()
-                    docVersion++
                     showFingerDialog = false
                 }) { Text("确定") }
             },
@@ -655,6 +710,7 @@ fun PlayerScreen(
     if (showUnsavedDialog) {
         AlertDialog(
             onDismissRequest = { showUnsavedDialog = false },
+            shape = RoundedCornerShape(28.dp),
             title = { Text("存在未保存的编辑") },
             text = { Text("是否将修改后的乐谱导出为标准 MIDI 文件？") },
             confirmButton = {
