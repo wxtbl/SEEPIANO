@@ -6,10 +6,26 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+data class PlaylistItem(
+    val id: String,
+    val title: String,
+    val path: String,
+    val isDemo: Boolean = false,
+)
+
+val kDefaultPlaylist: List<PlaylistItem> = listOf(
+    PlaylistItem(
+        id = "builtin_demo",
+        title = "欢乐颂（内置演示曲）",
+        path = "",
+        isDemo = true,
+    )
+)
+
 data class AppSettings(
     val seedIndex: Int = 0,
     val themeModeIndex: Int = 0, // 0 = system, 1 = light, 2 = dark
-    val pixelsPerSecond: Float = 150f,
+    val pixelsPerSecond: Float = 180f,
     val speedPercent: Float = 100f,
     val showLeftHand: Boolean = false,
     val showRightHand: Boolean = false,
@@ -17,11 +33,12 @@ data class AppSettings(
     val sf2Path: String = "",
     val sf2Preset: Int = 0,
     val recentMidis: List<String> = emptyList(),
+    val playlist: List<PlaylistItem> = kDefaultPlaylist,
     val appearance: AppearanceConfig = AppearanceConfig(),
 )
 
 /**
- * 本地 JSON 设置持久化（与原版 settings.json 字段对齐）。
+ * 本地 JSON 设置与播放列表持久化。
  */
 class SettingsRepository(private val file: File) {
     fun load(): AppSettings {
@@ -36,6 +53,23 @@ class SettingsRepository(private val file: File) {
                     if (s.isNotEmpty()) recent.add(s)
                 }
             }
+
+            val playlist = mutableListOf<PlaylistItem>()
+            val plArr = j.optJSONArray("playlist")
+            if (plArr != null) {
+                for (i in 0 until plArr.length()) {
+                    val item = plArr.optJSONObject(i) ?: continue
+                    val id = item.optString("id")
+                    val title = item.optString("title")
+                    val path = item.optString("path", "")
+                    val isDemo = item.optBoolean("isDemo", false)
+                    if (id.isNotEmpty() && title.isNotEmpty()) {
+                        playlist.add(PlaylistItem(id = id, title = title, path = path, isDemo = isDemo))
+                    }
+                }
+            }
+            val finalPlaylist = if (playlist.isEmpty()) kDefaultPlaylist else playlist
+
             val appObj = j.optJSONObject("appearance")
             val rules = mutableListOf<NoteColorRule>()
             val rulesArr = appObj?.optJSONArray("rules")
@@ -56,7 +90,7 @@ class SettingsRepository(private val file: File) {
             AppSettings(
                 seedIndex = j.optInt("seedIndex", 0),
                 themeModeIndex = j.optInt("themeModeIndex", 0).coerceIn(0, 2),
-                pixelsPerSecond = j.optDouble("pixelsPerSecond", 150.0).toFloat().coerceIn(50f, 500f),
+                pixelsPerSecond = j.optDouble("pixelsPerSecond", 180.0).toFloat().coerceIn(50f, 500f),
                 speedPercent = j.optDouble("speedPercent", 100.0).toFloat().coerceIn(25f, 200f),
                 showLeftHand = j.optBoolean("showLeftHand", false),
                 showRightHand = j.optBoolean("showRightHand", false),
@@ -64,6 +98,7 @@ class SettingsRepository(private val file: File) {
                 sf2Path = j.optString("sf2Path", ""),
                 sf2Preset = j.optInt("sf2Preset", 0),
                 recentMidis = recent,
+                playlist = finalPlaylist,
                 appearance = AppearanceConfig(
                     rules = rules,
                     glow = appObj?.optBoolean("glow", true) ?: true,
@@ -90,6 +125,16 @@ class SettingsRepository(private val file: File) {
                 put("sf2Path", settings.sf2Path)
                 put("sf2Preset", settings.sf2Preset)
                 put("recentMidis", JSONArray(settings.recentMidis))
+                put("playlist", JSONArray().apply {
+                    for (item in settings.playlist) {
+                        put(JSONObject().apply {
+                            put("id", item.id)
+                            put("title", item.title)
+                            put("path", item.path)
+                            put("isDemo", item.isDemo)
+                        })
+                    }
+                })
                 put("appearance", JSONObject().apply {
                     put("glow", settings.appearance.glow)
                     put("glowStrength", settings.appearance.glowStrength.toDouble())
