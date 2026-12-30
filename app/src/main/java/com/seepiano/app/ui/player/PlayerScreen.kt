@@ -277,39 +277,20 @@ fun PlayerScreen(
                                 Icon(Icons.Default.SkipNext, contentDescription = "下一首", modifier = Modifier.size(20.dp))
                             }
                         }
-
-                        IconButton(
-                            onClick = { showPlaylistDialog = true },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(Icons.Default.QueueMusic, contentDescription = "播放列表", modifier = Modifier.size(20.dp))
-                        }
-
-                        IconButton(
-                            onClick = { editMode = !editMode },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "编辑模式",
-                                tint = if (editMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { showControlsSheet = !showControlsSheet },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "调节",
-                                tint = if (showControlsSheet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
                     }
                 }
+
+                // MD3 Expressive SplitButtonWithDropdownMenuSample 风格右上角操作与菜单
+                com.seepiano.app.ui.components.ExpressivePlayerSplitMenuButton(
+                    editMode = editMode,
+                    controlsExpanded = showControlsSheet,
+                    onToggleControls = { showControlsSheet = !showControlsSheet },
+                    onOpenPlaylist = { showPlaylistDialog = true },
+                    onToggleEditMode = { editMode = !editMode },
+                    onOpenPresets = { showPresetDialog = true },
+                    onResetZoom = { waterfallConfig = waterfallConfig.copy(zoom = 1f, scrollKeys = 0f) },
+                    onExportMidi = onExportMidi,
+                )
             }
         }
 

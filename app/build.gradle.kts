@@ -13,8 +13,8 @@ android {
         applicationId = "com.seepiano.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.1-native"
+        versionCode = 6
+        versionName = "0.3.2-native"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

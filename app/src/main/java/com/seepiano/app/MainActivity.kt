@@ -50,14 +50,13 @@ import com.seepiano.app.data.PlaylistItem
 import com.seepiano.app.data.SettingsRepository
 import com.seepiano.app.ui.home.HomeScreen
 import com.seepiano.app.ui.player.PlayerScreen
-import com.seepiano.app.ui.settings.SettingsScreen
 import com.seepiano.app.ui.theme.SeepianoTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class AppScreen { HOME, PLAYER, SETTINGS }
+private enum class AppScreen { HOME, PLAYER }
 
 class MainActivity : ComponentActivity() {
     private lateinit var audioEngine: AudioEngine
@@ -300,6 +299,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val settingsLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) {
+                settings = settingsRepo.load()
+            }
+
             SeepianoTheme(
                 seedIndex = settings.seedIndex,
                 themeModeIndex = settings.themeModeIndex,
@@ -350,7 +355,9 @@ class MainActivity : ComponentActivity() {
                             onPlayPlaylistItem = { idx -> playPlaylistItem(idx, autoPlay = true) },
                             onRemovePlaylistItem = ::removePlaylistItem,
                             onPickSoundFont = { sf2Picker.launch(arrayOf("application/octet-stream", "*/*")) },
-                            onOpenSettings = { currentScreen = AppScreen.SETTINGS },
+                            onOpenSettings = {
+                                settingsLauncher.launch(Intent(this@MainActivity, SettingsActivity::class.java))
+                            },
                         )
 
                         AppScreen.PLAYER -> {
@@ -388,12 +395,6 @@ class MainActivity : ComponentActivity() {
                                 currentScreen = AppScreen.HOME
                             }
                         }
-
-                        AppScreen.SETTINGS -> SettingsScreen(
-                            settings = settings,
-                            onUpdateSettings = ::updateSettings,
-                            onBack = { currentScreen = AppScreen.HOME },
-                        )
                     }
                 }
             }

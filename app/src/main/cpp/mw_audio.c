@@ -11,6 +11,7 @@
  * 线程模型：所有公共入口与音频回调共用 g.mutex；音频回调内不调用 Dart。
  */
 #include <math.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +62,10 @@ static struct {
     double position;
     double rate;
     int playing;
+
+    /* 无锁读取镜像：UI 线程读取位置/状态绝不阻塞音频回调线程 */
+    _Atomic double atomic_position;
+    _Atomic int atomic_playing;
 
     /* 预览音：单击/放下音符时发声（暂停状态也可用，不影响播放位置） */
     int preview_key;
@@ -160,6 +165,7 @@ static void mw_seek_locked(double seconds) {
     if (seconds < 0) seconds = 0;
     if (seconds > g.duration) seconds = g.duration;
     g.position = seconds;
+    atomic_store_explicit(&g.atomic_position, g.position, memory_order_relaxed);
 
     if (g.font) tsf_reset(g.font);
     memset(g.voices, 0, sizeof(g.voices));
@@ -242,10 +248,12 @@ static void mw_data_callback(ma_device* device, void* output, const void* input,
         g.position = g.duration;
         g.playing = 0;
     }
+    atomic_store_explicit(&g.atomic_position, g.position, memory_order_relaxed);
+    atomic_store_explicit(&g.atomic_playing, g.playing, memory_order_relaxed);
     mw_unlock();
 }
 
-/* ---------------- 公共 API（Dart FFI） ---------------- */
+/* ---------------- 公共 API（Dart FFI / JNI） ---------------- */
 
 MW_EXPORT int mw_init(int sample_rate) {
     if (g.device_ready) return 0;
@@ -255,11 +263,17 @@ MW_EXPORT int mw_init(int sample_rate) {
     }
     g.sample_rate = sample_rate > 0 ? sample_rate : 48000;
     if (g.rate <= 0.0) g.rate = 1.0;
+    atomic_store_explicit(&g.atomic_position, g.position, memory_order_relaxed);
+    atomic_store_explicit(&g.atomic_playing, g.playing, memory_order_relaxed);
 
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_f32;
     cfg.playback.channels = 2;
     cfg.sampleRate = g.sample_rate;
+    /* 移动端防停顿：使用 24ms × 3 缓冲周期与 conservative 性能配置，避免 GC / 切屏时欠载 */
+    cfg.periodSizeInMilliseconds = 24;
+    cfg.periods = 3;
+    cfg.performanceProfile = ma_performance_profile_conservative;
     cfg.dataCallback = mw_data_callback;
     cfg.pUserData = NULL;
 
@@ -458,18 +472,22 @@ MW_EXPORT void mw_play(void) {
     mw_lock();
     if (g.duration > 0 && g.position >= g.duration - 1e-9) mw_seek_locked(0.0);
     g.playing = 1;
+    atomic_store_explicit(&g.atomic_position, g.position, memory_order_relaxed);
+    atomic_store_explicit(&g.atomic_playing, 1, memory_order_relaxed);
     mw_unlock();
 }
 
 MW_EXPORT void mw_pause(void) {
     mw_lock();
     g.playing = 0;
+    atomic_store_explicit(&g.atomic_playing, 0, memory_order_relaxed);
     mw_unlock();
 }
 
 MW_EXPORT void mw_seek(double seconds) {
     mw_lock();
     mw_seek_locked(seconds);
+    atomic_store_explicit(&g.atomic_position, g.position, memory_order_relaxed);
     mw_unlock();
 }
 
@@ -482,14 +500,13 @@ MW_EXPORT void mw_set_rate(double rate) {
 }
 
 MW_EXPORT double mw_get_position(void) {
-    mw_lock();
-    const double p = g.position;
-    mw_unlock();
-    return p;
+    return atomic_load_explicit(&g.atomic_position, memory_order_relaxed);
 }
 
 MW_EXPORT double mw_get_duration(void) { return g.duration; }
 
-MW_EXPORT int mw_is_playing(void) { return g.playing; }
+MW_EXPORT int mw_is_playing(void) {
+    return atomic_load_explicit(&g.atomic_playing, memory_order_relaxed);
+}
 
 MW_EXPORT int mw_get_sample_rate(void) { return g.sample_rate; }
