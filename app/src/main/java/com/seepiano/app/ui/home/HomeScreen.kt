@@ -165,7 +165,7 @@ fun HomeScreen(
                         }
 
                         Text(
-                            text = "横屏沉浸式钢琴瀑布流练习",
+                            text = "横屏沉浸式钢琴瀑布流",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
@@ -194,7 +194,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("开始练习")
+                                Text("开始播放")
                             }
                             FilledTonalButton(
                                 onClick = onPickSoundFont,
